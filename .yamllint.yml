@@ -1,0 +1,13 @@
+extends: default
+ignore: |
+  dbt/dbt_packages/
+  dbt/target/
+  .aws-sam/
+  .venv/
+rules:
+  comments-indentation: disable
+  document-start: disable
+  truthy: {check-keys: false}
+  line-length: {max: 140}
+  braces: {max-spaces-inside: 0}
+  indentation: {spaces: consistent, indent-sequences: consistent}

@@ -1,0 +1,36 @@
+name: supply_chain_lakehouse
+version: "0.1.0"
+config-version: 2
+profile: supply_chain_lakehouse
+require-dbt-version: [">=1.11.0", "<1.12.0"]
+
+model-paths: ["models"]
+macro-paths: ["macros"]
+snapshot-paths: ["snapshots"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+analysis-paths: ["analyses"]
+clean-targets: ["target", "dbt_packages"]
+
+vars:
+  bronze_schema: "{{ env_var('GLUE_BRONZE_DATABASE', 'supply_chain_dev_bronze') }}"
+
+models:
+  supply_chain_lakehouse:
+    staging:
+      +schema: silver
+      +materialized: table
+      +table_type: iceberg
+      +format: parquet
+    intermediate:
+      +schema: silver
+      +materialized: view
+    marts:
+      +schema: gold
+      +materialized: table
+      +table_type: iceberg
+      +format: parquet
+
+seeds:
+  supply_chain_lakehouse:
+    +schema: silver

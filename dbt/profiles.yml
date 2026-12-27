@@ -1,0 +1,15 @@
+# Sem credenciais: o adaptador usa a cadeia padrão da AWS (SSO, perfil ou OIDC).
+# Os valores CHANGE-ME só permitem `dbt parse` sem conta AWS.
+supply_chain_lakehouse:
+  target: "{{ env_var('DBT_TARGET', 'dev') }}"
+  outputs:
+    dev:
+      type: athena
+      region_name: "{{ env_var('AWS_REGION', 'us-east-1') }}"
+      database: awsdatacatalog
+      schema: "{{ env_var('DBT_SCHEMA', 'supply_chain_dev') }}"
+      work_group: "{{ env_var('ATHENA_WORKGROUP', 'supply-chain-dev') }}"
+      s3_staging_dir: "{{ env_var('ATHENA_S3_STAGING_DIR', 's3://CHANGE-ME/athena-results/') }}"
+      s3_data_dir: "{{ env_var('ATHENA_S3_DATA_DIR', 's3://CHANGE-ME/warehouse/') }}"
+      s3_data_naming: schema_table_unique
+      threads: 2

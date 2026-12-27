@@ -1,0 +1,230 @@
+# Gerado por scripts/generate_schema_files.py. Não edite manualmente.
+version: 2
+sources:
+- name: olist
+  schema: '{{ var(''bronze_schema'') }}'
+  description: "Dataset p\xFAblico Olist"
+  tables:
+  - name: orders
+    identifier: olist_orders
+    columns:
+    - name: order_id
+    - name: customer_id
+    - name: order_status
+    - name: order_purchase_timestamp
+    - name: order_approved_at
+    - name: order_delivered_carrier_date
+    - name: order_delivered_customer_date
+    - name: order_estimated_delivery_date
+    - name: _run_id
+    - name: _ingested_at
+    - name: _source_file
+  - name: customers
+    identifier: olist_customers
+    columns:
+    - name: customer_id
+    - name: customer_unique_id
+    - name: customer_zip_code_prefix
+    - name: customer_city
+    - name: customer_state
+    - name: _run_id
+    - name: _ingested_at
+    - name: _source_file
+  - name: order_items
+    identifier: olist_order_items
+    columns:
+    - name: order_id
+    - name: order_item_id
+    - name: product_id
+    - name: seller_id
+    - name: shipping_limit_date
+    - name: price
+    - name: freight_value
+    - name: _run_id
+    - name: _ingested_at
+    - name: _source_file
+  - name: order_payments
+    identifier: olist_order_payments
+    columns:
+    - name: order_id
+    - name: payment_sequential
+    - name: payment_type
+    - name: payment_installments
+    - name: payment_value
+    - name: _run_id
+    - name: _ingested_at
+    - name: _source_file
+  - name: order_reviews
+    identifier: olist_order_reviews
+    columns:
+    - name: review_id
+    - name: order_id
+    - name: review_score
+    - name: review_comment_title
+    - name: review_comment_message
+    - name: review_creation_date
+    - name: review_answer_timestamp
+    - name: _run_id
+    - name: _ingested_at
+    - name: _source_file
+  - name: products
+    identifier: olist_products
+    columns:
+    - name: product_id
+    - name: product_category_name
+    - name: product_name_lenght
+    - name: product_description_lenght
+    - name: product_photos_qty
+    - name: product_weight_g
+    - name: product_length_cm
+    - name: product_height_cm
+    - name: product_width_cm
+    - name: _run_id
+    - name: _ingested_at
+    - name: _source_file
+  - name: sellers
+    identifier: olist_sellers
+    columns:
+    - name: seller_id
+    - name: seller_zip_code_prefix
+    - name: seller_city
+    - name: seller_state
+    - name: _run_id
+    - name: _ingested_at
+    - name: _source_file
+  - name: geolocation
+    identifier: olist_geolocation
+    columns:
+    - name: geolocation_zip_code_prefix
+    - name: geolocation_lat
+    - name: geolocation_lng
+    - name: geolocation_city
+    - name: geolocation_state
+    - name: _run_id
+    - name: _ingested_at
+    - name: _source_file
+  - name: product_category_translation
+    identifier: olist_product_category_translation
+    columns:
+    - name: product_category_name
+    - name: product_category_name_english
+    - name: _run_id
+    - name: _ingested_at
+    - name: _source_file
+- name: synthetic
+  schema: '{{ var(''bronze_schema'') }}'
+  description: "Dados SINT\xC9TICOS"
+  tables:
+  - name: suppliers
+    identifier: synthetic_suppliers
+    columns:
+    - name: supplier_id
+    - name: supplier_name
+    - name: supplier_state
+    - name: lead_time_days
+    - name: reliability_score
+    - name: is_synthetic
+    - name: _run_id
+    - name: _ingested_at
+    - name: _source_file
+  - name: warehouses
+    identifier: synthetic_warehouses
+    columns:
+    - name: warehouse_id
+    - name: warehouse_name
+    - name: warehouse_city
+    - name: warehouse_state
+    - name: is_synthetic
+    - name: _run_id
+    - name: _ingested_at
+    - name: _source_file
+  - name: purchase_orders
+    identifier: synthetic_purchase_orders
+    columns:
+    - name: purchase_order_id
+    - name: supplier_id
+    - name: warehouse_id
+    - name: order_date
+    - name: expected_delivery_date
+    - name: order_status
+    - name: is_synthetic
+    - name: _run_id
+    - name: _ingested_at
+    - name: _source_file
+  - name: purchase_order_items
+    identifier: synthetic_purchase_order_items
+    columns:
+    - name: purchase_order_id
+    - name: po_item_id
+    - name: product_id
+    - name: product_source
+    - name: quantity_ordered
+    - name: unit_cost
+    - name: is_synthetic
+    - name: _run_id
+    - name: _ingested_at
+    - name: _source_file
+  - name: goods_receipts
+    identifier: synthetic_goods_receipts
+    columns:
+    - name: goods_receipt_id
+    - name: purchase_order_id
+    - name: po_item_id
+    - name: receipt_date
+    - name: quantity_received
+    - name: is_synthetic
+    - name: _run_id
+    - name: _ingested_at
+    - name: _source_file
+  - name: inventory
+    identifier: synthetic_inventory
+    columns:
+    - name: snapshot_date
+    - name: warehouse_id
+    - name: product_id
+    - name: product_source
+    - name: opening_quantity
+    - name: received_quantity
+    - name: issued_quantity
+    - name: adjusted_quantity
+    - name: closing_quantity
+    - name: demand_quantity
+    - name: unmet_demand_quantity
+    - name: is_stockout
+    - name: unit_cost
+    - name: is_synthetic
+    - name: _run_id
+    - name: _ingested_at
+    - name: _source_file
+  - name: inventory_movements
+    identifier: synthetic_inventory_movements
+    columns:
+    - name: movement_id
+    - name: movement_date
+    - name: warehouse_id
+    - name: product_id
+    - name: product_source
+    - name: movement_type
+    - name: quantity
+    - name: reference_id
+    - name: is_synthetic
+    - name: _run_id
+    - name: _ingested_at
+    - name: _source_file
+  - name: stock_replenishment
+    identifier: synthetic_stock_replenishment
+    columns:
+    - name: replenishment_id
+    - name: created_date
+    - name: warehouse_id
+    - name: product_id
+    - name: supplier_id
+    - name: reorder_point
+    - name: inventory_position
+    - name: suggested_quantity
+    - name: purchase_order_id
+    - name: po_item_id
+    - name: is_synthetic
+    - name: _run_id
+    - name: _ingested_at
+    - name: _source_file

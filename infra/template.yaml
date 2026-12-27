@@ -1,0 +1,823 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: AWS Supply Chain Lakehouse (scaffold inicial, ainda nao implantado)
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: supply-chain
+    AllowedPattern: "[a-z][a-z0-9-]{2,16}"
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, prod]
+  ScheduleExpression:
+    Type: String
+    Default: rate(1 day)
+  ScheduleState:
+    Type: String
+    Default: DISABLED
+    AllowedValues: [ENABLED, DISABLED]
+  AthenaBytesScannedCutoff:
+    Type: Number
+    Default: 1073741824
+    MinValue: 10485760
+    Description: Limite de bytes lidos por consulta (padrao 1 GiB)
+  GitHubRepository:
+    Type: String
+    Default: ""
+    Description: dono/repositorio. Vazio nao cria a role do dbt.
+  GitHubOidcProviderArn:
+    Type: String
+    Default: ""
+    Description: ARN do provedor OIDC token.actions.githubusercontent.com ja existente
+  GitHubEnvironment:
+    Type: String
+    Default: aws-dev
+
+Conditions:
+  CreateGitHubRole: !And
+    - !Not [!Equals [!Ref GitHubRepository, ""]]
+    - !Not [!Equals [!Ref GitHubOidcProviderArn, ""]]
+
+Globals:
+  Function:
+    Runtime: python3.13
+    Architectures: [arm64]
+    MemorySize: 128
+    Timeout: 30
+
+Resources:
+  DataLakeBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub ${ProjectName}-${Environment}-${AWS::AccountId}-${AWS::Region}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules: [{ObjectOwnership: BucketOwnerEnforced}]
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+      VersioningConfiguration: {Status: Enabled}
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireAthenaResults
+            Status: Enabled
+            Prefix: athena-results/
+            ExpirationInDays: 7
+            NoncurrentVersionExpiration: {NoncurrentDays: 1}
+          - Id: CleanupOldVersions
+            Status: Enabled
+            NoncurrentVersionExpiration: {NoncurrentDays: 30}
+            AbortIncompleteMultipartUpload: {DaysAfterInitiation: 3}
+
+  DataLakeBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref DataLakeBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource:
+              - !GetAtt DataLakeBucket.Arn
+              - !Sub ${DataLakeBucket.Arn}/*
+            Condition:
+              Bool: {aws:SecureTransport: "false"}
+
+  BronzeDatabase:
+    Type: AWS::Glue::Database
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseInput:
+        Name: !Join ["_", [!Join ["_", !Split ["-", !Ref ProjectName]], !Ref Environment, bronze]]
+
+  AthenaWorkGroup:
+    Type: AWS::Athena::WorkGroup
+    Properties:
+      Name: !Sub ${ProjectName}-${Environment}
+      RecursiveDeleteOption: true
+      WorkGroupConfiguration:
+        EnforceWorkGroupConfiguration: true
+        PublishCloudWatchMetricsEnabled: false
+        BytesScannedCutoffPerQuery: !Ref AthenaBytesScannedCutoff
+        EngineVersion: {SelectedEngineVersion: Athena engine version 3}
+        ResultConfiguration:
+          OutputLocation: !Sub s3://${DataLakeBucket}/athena-results/
+          EncryptionConfiguration: {EncryptionOption: SSE_S3}
+
+  DiscoverManifestFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../orchestration/lambdas/
+      Handler: discover_manifest.handler
+      Environment:
+        Variables: {DATA_LAKE_BUCKET: !Ref DataLakeBucket}
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: s3:ListBucket
+              Resource: !GetAtt DataLakeBucket.Arn
+              Condition:
+                StringLike: {s3:prefix: bronze/_manifests/*}
+
+  ValidateFilesFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../orchestration/lambdas/
+      Handler: validate_files.handler
+      Environment:
+        Variables: {DATA_LAKE_BUCKET: !Ref DataLakeBucket}
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: s3:GetObject
+              Resource: !Sub ${DataLakeBucket.Arn}/bronze/*
+
+  RegisterIngestionFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../orchestration/lambdas/
+      Handler: register_ingestion.handler
+      Environment:
+        Variables: {DATA_LAKE_BUCKET: !Ref DataLakeBucket}
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: s3:PutObject
+              Resource: !Sub ${DataLakeBucket.Arn}/bronze/_history/*
+
+  DiscoverManifestLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${DiscoverManifestFunction}
+      RetentionInDays: 7
+  ValidateFilesLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${ValidateFilesFunction}
+      RetentionInDays: 7
+  RegisterIngestionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${RegisterIngestionFunction}
+      RetentionInDays: 7
+
+  IngestionStateMachine:
+    Type: AWS::Serverless::StateMachine
+    Properties:
+      DefinitionUri: ../orchestration/step_functions/ingestion.asl.json
+      DefinitionSubstitutions:
+        DiscoverManifestArn: !GetAtt DiscoverManifestFunction.Arn
+        ValidateFilesArn: !GetAtt ValidateFilesFunction.Arn
+        RegisterIngestionArn: !GetAtt RegisterIngestionFunction.Arn
+      Policies:
+        - LambdaInvokePolicy: {FunctionName: !Ref DiscoverManifestFunction}
+        - LambdaInvokePolicy: {FunctionName: !Ref ValidateFilesFunction}
+        - LambdaInvokePolicy: {FunctionName: !Ref RegisterIngestionFunction}
+
+  ScheduleRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: events.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: start-ingestion
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: states:StartExecution
+                Resource: !Ref IngestionStateMachine
+
+  IngestionSchedule:
+    Type: AWS::Events::Rule
+    Properties:
+      ScheduleExpression: !Ref ScheduleExpression
+      State: !Ref ScheduleState
+      Targets:
+        - Id: olist
+          Arn: !Ref IngestionStateMachine
+          RoleArn: !GetAtt ScheduleRole.Arn
+          Input: '{"source": "olist"}'
+        - Id: synthetic
+          Arn: !Ref IngestionStateMachine
+          RoleArn: !GetAtt ScheduleRole.Arn
+          Input: '{"source": "synthetic"}'
+
+  GitHubDbtRole:
+    Type: AWS::IAM::Role
+    Condition: CreateGitHubRole
+    Properties:
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Federated: !Ref GitHubOidcProviderArn}
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Sub repo:${GitHubRepository}:environment:${GitHubEnvironment}
+      Policies:
+        - PolicyName: dbt-athena
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - athena:StartQueryExecution
+                  - athena:StopQueryExecution
+                  - athena:GetQueryExecution
+                  - athena:BatchGetQueryExecution
+                  - athena:GetQueryResults
+                  - athena:GetWorkGroup
+                Resource: !Sub arn:${AWS::Partition}:athena:${AWS::Region}:${AWS::AccountId}:workgroup/${AthenaWorkGroup}
+              - Effect: Allow
+                Action:
+                  - athena:GetDataCatalog
+                  - athena:GetDatabase
+                  - athena:ListDatabases
+                  - athena:GetTableMetadata
+                  - athena:ListTableMetadata
+                Resource: !Sub arn:${AWS::Partition}:athena:${AWS::Region}:${AWS::AccountId}:datacatalog/AwsDataCatalog
+              - Effect: Allow
+                Action:
+                  - glue:GetDatabase
+                  - glue:GetDatabases
+                  - glue:GetTable
+                  - glue:GetTables
+                  - glue:GetTableVersion
+                  - glue:GetTableVersions
+                  - glue:GetPartition
+                  - glue:GetPartitions
+                  - glue:BatchGetPartition
+                Resource:
+                  - !Sub arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:catalog
+                  - !Sub
+                    - arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:database/${Prefix}_${Environment}_*
+                    - {Prefix: !Join ["_", !Split ["-", !Ref ProjectName]]}
+                  - !Sub
+                    - arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:table/${Prefix}_${Environment}_*/*
+                    - {Prefix: !Join ["_", !Split ["-", !Ref ProjectName]]}
+              - Effect: Allow
+                Action:
+                  - glue:CreateDatabase
+                  - glue:CreateTable
+                  - glue:UpdateTable
+                  - glue:DeleteTable
+                  - glue:DeleteTableVersion
+                  - glue:BatchDeleteTableVersion
+                  - glue:BatchCreatePartition
+                  - glue:BatchDeletePartition
+                Resource:
+                  - !Sub arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:catalog
+                  - !Sub
+                    - arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:database/${Prefix}_${Environment}*
+                    - {Prefix: !Join ["_", !Split ["-", !Ref ProjectName]]}
+                  - !Sub
+                    - arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:table/${Prefix}_${Environment}*/*
+                    - {Prefix: !Join ["_", !Split ["-", !Ref ProjectName]]}
+              - Effect: Allow
+                Action: [s3:ListBucket, s3:GetBucketLocation, s3:ListBucketMultipartUploads]
+                Resource: !GetAtt DataLakeBucket.Arn
+                Condition:
+                  StringLike:
+                    s3:prefix:
+                      - bronze/*
+                      - warehouse/*
+                      - athena-results/*
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub ${DataLakeBucket.Arn}/bronze/*
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:DeleteObject
+                  - s3:AbortMultipartUpload
+                  - s3:ListMultipartUploadParts
+                Resource:
+                  - !Sub ${DataLakeBucket.Arn}/warehouse/*
+                  - !Sub ${DataLakeBucket.Arn}/athena-results/*
+
+  # BEGIN GENERATED BRONZE TABLES
+  BronzeOlistOrders:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref BronzeDatabase
+      TableInput:
+        Name: olist_orders
+        TableType: EXTERNAL_TABLE
+        PartitionKeys:
+          - {Name: run_id, Type: string}
+        Parameters: {classification: parquet, EXTERNAL: "TRUE"}
+        StorageDescriptor:
+          Location: !Sub s3://${DataLakeBucket}/bronze/tables/olist/orders/
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: order_id, Type: string}
+            - {Name: customer_id, Type: string}
+            - {Name: order_status, Type: string}
+            - {Name: order_purchase_timestamp, Type: string}
+            - {Name: order_approved_at, Type: string}
+            - {Name: order_delivered_carrier_date, Type: string}
+            - {Name: order_delivered_customer_date, Type: string}
+            - {Name: order_estimated_delivery_date, Type: string}
+            - {Name: _run_id, Type: string}
+            - {Name: _ingested_at, Type: string}
+            - {Name: _source_file, Type: string}
+
+  BronzeOlistCustomers:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref BronzeDatabase
+      TableInput:
+        Name: olist_customers
+        TableType: EXTERNAL_TABLE
+        PartitionKeys:
+          - {Name: run_id, Type: string}
+        Parameters: {classification: parquet, EXTERNAL: "TRUE"}
+        StorageDescriptor:
+          Location: !Sub s3://${DataLakeBucket}/bronze/tables/olist/customers/
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: customer_id, Type: string}
+            - {Name: customer_unique_id, Type: string}
+            - {Name: customer_zip_code_prefix, Type: string}
+            - {Name: customer_city, Type: string}
+            - {Name: customer_state, Type: string}
+            - {Name: _run_id, Type: string}
+            - {Name: _ingested_at, Type: string}
+            - {Name: _source_file, Type: string}
+
+  BronzeOlistOrderItems:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref BronzeDatabase
+      TableInput:
+        Name: olist_order_items
+        TableType: EXTERNAL_TABLE
+        PartitionKeys:
+          - {Name: run_id, Type: string}
+        Parameters: {classification: parquet, EXTERNAL: "TRUE"}
+        StorageDescriptor:
+          Location: !Sub s3://${DataLakeBucket}/bronze/tables/olist/order_items/
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: order_id, Type: string}
+            - {Name: order_item_id, Type: string}
+            - {Name: product_id, Type: string}
+            - {Name: seller_id, Type: string}
+            - {Name: shipping_limit_date, Type: string}
+            - {Name: price, Type: string}
+            - {Name: freight_value, Type: string}
+            - {Name: _run_id, Type: string}
+            - {Name: _ingested_at, Type: string}
+            - {Name: _source_file, Type: string}
+
+  BronzeOlistOrderPayments:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref BronzeDatabase
+      TableInput:
+        Name: olist_order_payments
+        TableType: EXTERNAL_TABLE
+        PartitionKeys:
+          - {Name: run_id, Type: string}
+        Parameters: {classification: parquet, EXTERNAL: "TRUE"}
+        StorageDescriptor:
+          Location: !Sub s3://${DataLakeBucket}/bronze/tables/olist/order_payments/
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: order_id, Type: string}
+            - {Name: payment_sequential, Type: string}
+            - {Name: payment_type, Type: string}
+            - {Name: payment_installments, Type: string}
+            - {Name: payment_value, Type: string}
+            - {Name: _run_id, Type: string}
+            - {Name: _ingested_at, Type: string}
+            - {Name: _source_file, Type: string}
+
+  BronzeOlistOrderReviews:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref BronzeDatabase
+      TableInput:
+        Name: olist_order_reviews
+        TableType: EXTERNAL_TABLE
+        PartitionKeys:
+          - {Name: run_id, Type: string}
+        Parameters: {classification: parquet, EXTERNAL: "TRUE"}
+        StorageDescriptor:
+          Location: !Sub s3://${DataLakeBucket}/bronze/tables/olist/order_reviews/
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: review_id, Type: string}
+            - {Name: order_id, Type: string}
+            - {Name: review_score, Type: string}
+            - {Name: review_comment_title, Type: string}
+            - {Name: review_comment_message, Type: string}
+            - {Name: review_creation_date, Type: string}
+            - {Name: review_answer_timestamp, Type: string}
+            - {Name: _run_id, Type: string}
+            - {Name: _ingested_at, Type: string}
+            - {Name: _source_file, Type: string}
+
+  BronzeOlistProducts:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref BronzeDatabase
+      TableInput:
+        Name: olist_products
+        TableType: EXTERNAL_TABLE
+        PartitionKeys:
+          - {Name: run_id, Type: string}
+        Parameters: {classification: parquet, EXTERNAL: "TRUE"}
+        StorageDescriptor:
+          Location: !Sub s3://${DataLakeBucket}/bronze/tables/olist/products/
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: product_id, Type: string}
+            - {Name: product_category_name, Type: string}
+            - {Name: product_name_lenght, Type: string}
+            - {Name: product_description_lenght, Type: string}
+            - {Name: product_photos_qty, Type: string}
+            - {Name: product_weight_g, Type: string}
+            - {Name: product_length_cm, Type: string}
+            - {Name: product_height_cm, Type: string}
+            - {Name: product_width_cm, Type: string}
+            - {Name: _run_id, Type: string}
+            - {Name: _ingested_at, Type: string}
+            - {Name: _source_file, Type: string}
+
+  BronzeOlistSellers:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref BronzeDatabase
+      TableInput:
+        Name: olist_sellers
+        TableType: EXTERNAL_TABLE
+        PartitionKeys:
+          - {Name: run_id, Type: string}
+        Parameters: {classification: parquet, EXTERNAL: "TRUE"}
+        StorageDescriptor:
+          Location: !Sub s3://${DataLakeBucket}/bronze/tables/olist/sellers/
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: seller_id, Type: string}
+            - {Name: seller_zip_code_prefix, Type: string}
+            - {Name: seller_city, Type: string}
+            - {Name: seller_state, Type: string}
+            - {Name: _run_id, Type: string}
+            - {Name: _ingested_at, Type: string}
+            - {Name: _source_file, Type: string}
+
+  BronzeOlistGeolocation:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref BronzeDatabase
+      TableInput:
+        Name: olist_geolocation
+        TableType: EXTERNAL_TABLE
+        PartitionKeys:
+          - {Name: run_id, Type: string}
+        Parameters: {classification: parquet, EXTERNAL: "TRUE"}
+        StorageDescriptor:
+          Location: !Sub s3://${DataLakeBucket}/bronze/tables/olist/geolocation/
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: geolocation_zip_code_prefix, Type: string}
+            - {Name: geolocation_lat, Type: string}
+            - {Name: geolocation_lng, Type: string}
+            - {Name: geolocation_city, Type: string}
+            - {Name: geolocation_state, Type: string}
+            - {Name: _run_id, Type: string}
+            - {Name: _ingested_at, Type: string}
+            - {Name: _source_file, Type: string}
+
+  BronzeOlistProductCategoryTranslation:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref BronzeDatabase
+      TableInput:
+        Name: olist_product_category_translation
+        TableType: EXTERNAL_TABLE
+        PartitionKeys:
+          - {Name: run_id, Type: string}
+        Parameters: {classification: parquet, EXTERNAL: "TRUE"}
+        StorageDescriptor:
+          Location: !Sub s3://${DataLakeBucket}/bronze/tables/olist/product_category_translation/
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: product_category_name, Type: string}
+            - {Name: product_category_name_english, Type: string}
+            - {Name: _run_id, Type: string}
+            - {Name: _ingested_at, Type: string}
+            - {Name: _source_file, Type: string}
+
+  BronzeSyntheticSuppliers:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref BronzeDatabase
+      TableInput:
+        Name: synthetic_suppliers
+        TableType: EXTERNAL_TABLE
+        PartitionKeys:
+          - {Name: run_id, Type: string}
+        Parameters: {classification: parquet, EXTERNAL: "TRUE"}
+        StorageDescriptor:
+          Location: !Sub s3://${DataLakeBucket}/bronze/tables/synthetic/suppliers/
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: supplier_id, Type: string}
+            - {Name: supplier_name, Type: string}
+            - {Name: supplier_state, Type: string}
+            - {Name: lead_time_days, Type: string}
+            - {Name: reliability_score, Type: string}
+            - {Name: is_synthetic, Type: string}
+            - {Name: _run_id, Type: string}
+            - {Name: _ingested_at, Type: string}
+            - {Name: _source_file, Type: string}
+
+  BronzeSyntheticWarehouses:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref BronzeDatabase
+      TableInput:
+        Name: synthetic_warehouses
+        TableType: EXTERNAL_TABLE
+        PartitionKeys:
+          - {Name: run_id, Type: string}
+        Parameters: {classification: parquet, EXTERNAL: "TRUE"}
+        StorageDescriptor:
+          Location: !Sub s3://${DataLakeBucket}/bronze/tables/synthetic/warehouses/
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: warehouse_id, Type: string}
+            - {Name: warehouse_name, Type: string}
+            - {Name: warehouse_city, Type: string}
+            - {Name: warehouse_state, Type: string}
+            - {Name: is_synthetic, Type: string}
+            - {Name: _run_id, Type: string}
+            - {Name: _ingested_at, Type: string}
+            - {Name: _source_file, Type: string}
+
+  BronzeSyntheticPurchaseOrders:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref BronzeDatabase
+      TableInput:
+        Name: synthetic_purchase_orders
+        TableType: EXTERNAL_TABLE
+        PartitionKeys:
+          - {Name: run_id, Type: string}
+        Parameters: {classification: parquet, EXTERNAL: "TRUE"}
+        StorageDescriptor:
+          Location: !Sub s3://${DataLakeBucket}/bronze/tables/synthetic/purchase_orders/
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: purchase_order_id, Type: string}
+            - {Name: supplier_id, Type: string}
+            - {Name: warehouse_id, Type: string}
+            - {Name: order_date, Type: string}
+            - {Name: expected_delivery_date, Type: string}
+            - {Name: order_status, Type: string}
+            - {Name: is_synthetic, Type: string}
+            - {Name: _run_id, Type: string}
+            - {Name: _ingested_at, Type: string}
+            - {Name: _source_file, Type: string}
+
+  BronzeSyntheticPurchaseOrderItems:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref BronzeDatabase
+      TableInput:
+        Name: synthetic_purchase_order_items
+        TableType: EXTERNAL_TABLE
+        PartitionKeys:
+          - {Name: run_id, Type: string}
+        Parameters: {classification: parquet, EXTERNAL: "TRUE"}
+        StorageDescriptor:
+          Location: !Sub s3://${DataLakeBucket}/bronze/tables/synthetic/purchase_order_items/
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: purchase_order_id, Type: string}
+            - {Name: po_item_id, Type: string}
+            - {Name: product_id, Type: string}
+            - {Name: product_source, Type: string}
+            - {Name: quantity_ordered, Type: string}
+            - {Name: unit_cost, Type: string}
+            - {Name: is_synthetic, Type: string}
+            - {Name: _run_id, Type: string}
+            - {Name: _ingested_at, Type: string}
+            - {Name: _source_file, Type: string}
+
+  BronzeSyntheticGoodsReceipts:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref BronzeDatabase
+      TableInput:
+        Name: synthetic_goods_receipts
+        TableType: EXTERNAL_TABLE
+        PartitionKeys:
+          - {Name: run_id, Type: string}
+        Parameters: {classification: parquet, EXTERNAL: "TRUE"}
+        StorageDescriptor:
+          Location: !Sub s3://${DataLakeBucket}/bronze/tables/synthetic/goods_receipts/
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: goods_receipt_id, Type: string}
+            - {Name: purchase_order_id, Type: string}
+            - {Name: po_item_id, Type: string}
+            - {Name: receipt_date, Type: string}
+            - {Name: quantity_received, Type: string}
+            - {Name: is_synthetic, Type: string}
+            - {Name: _run_id, Type: string}
+            - {Name: _ingested_at, Type: string}
+            - {Name: _source_file, Type: string}
+
+  BronzeSyntheticInventory:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref BronzeDatabase
+      TableInput:
+        Name: synthetic_inventory
+        TableType: EXTERNAL_TABLE
+        PartitionKeys:
+          - {Name: run_id, Type: string}
+        Parameters: {classification: parquet, EXTERNAL: "TRUE"}
+        StorageDescriptor:
+          Location: !Sub s3://${DataLakeBucket}/bronze/tables/synthetic/inventory/
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: snapshot_date, Type: string}
+            - {Name: warehouse_id, Type: string}
+            - {Name: product_id, Type: string}
+            - {Name: product_source, Type: string}
+            - {Name: opening_quantity, Type: string}
+            - {Name: received_quantity, Type: string}
+            - {Name: issued_quantity, Type: string}
+            - {Name: adjusted_quantity, Type: string}
+            - {Name: closing_quantity, Type: string}
+            - {Name: demand_quantity, Type: string}
+            - {Name: unmet_demand_quantity, Type: string}
+            - {Name: is_stockout, Type: string}
+            - {Name: unit_cost, Type: string}
+            - {Name: is_synthetic, Type: string}
+            - {Name: _run_id, Type: string}
+            - {Name: _ingested_at, Type: string}
+            - {Name: _source_file, Type: string}
+
+  BronzeSyntheticInventoryMovements:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref BronzeDatabase
+      TableInput:
+        Name: synthetic_inventory_movements
+        TableType: EXTERNAL_TABLE
+        PartitionKeys:
+          - {Name: run_id, Type: string}
+        Parameters: {classification: parquet, EXTERNAL: "TRUE"}
+        StorageDescriptor:
+          Location: !Sub s3://${DataLakeBucket}/bronze/tables/synthetic/inventory_movements/
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: movement_id, Type: string}
+            - {Name: movement_date, Type: string}
+            - {Name: warehouse_id, Type: string}
+            - {Name: product_id, Type: string}
+            - {Name: product_source, Type: string}
+            - {Name: movement_type, Type: string}
+            - {Name: quantity, Type: string}
+            - {Name: reference_id, Type: string}
+            - {Name: is_synthetic, Type: string}
+            - {Name: _run_id, Type: string}
+            - {Name: _ingested_at, Type: string}
+            - {Name: _source_file, Type: string}
+
+  BronzeSyntheticStockReplenishment:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref BronzeDatabase
+      TableInput:
+        Name: synthetic_stock_replenishment
+        TableType: EXTERNAL_TABLE
+        PartitionKeys:
+          - {Name: run_id, Type: string}
+        Parameters: {classification: parquet, EXTERNAL: "TRUE"}
+        StorageDescriptor:
+          Location: !Sub s3://${DataLakeBucket}/bronze/tables/synthetic/stock_replenishment/
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: replenishment_id, Type: string}
+            - {Name: created_date, Type: string}
+            - {Name: warehouse_id, Type: string}
+            - {Name: product_id, Type: string}
+            - {Name: supplier_id, Type: string}
+            - {Name: reorder_point, Type: string}
+            - {Name: inventory_position, Type: string}
+            - {Name: suggested_quantity, Type: string}
+            - {Name: purchase_order_id, Type: string}
+            - {Name: po_item_id, Type: string}
+            - {Name: is_synthetic, Type: string}
+            - {Name: _run_id, Type: string}
+            - {Name: _ingested_at, Type: string}
+            - {Name: _source_file, Type: string}
+
+  # END GENERATED BRONZE TABLES
+
+Outputs:
+  DataLakeBucketName:
+    Value: !Ref DataLakeBucket
+  BronzeDatabaseName:
+    Value: !Ref BronzeDatabase
+  AthenaWorkGroupName:
+    Value: !Ref AthenaWorkGroup
+  StateMachineArn:
+    Value: !Ref IngestionStateMachine
+  GitHubDbtRoleArn:
+    Condition: CreateGitHubRole
+    Value: !GetAtt GitHubDbtRole.Arn

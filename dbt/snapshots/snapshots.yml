@@ -1,0 +1,18 @@
+# Histórico (SCD Type 2) no formato YAML de snapshots.
+snapshots:
+  - name: snp_products
+    relation: ref('stg_products')
+    config:
+      schema: snapshots
+      unique_key: product_id
+      strategy: check
+      check_cols: [category_name, weight_g, length_cm, height_cm, width_cm]
+      table_type: iceberg
+  - name: snp_suppliers
+    relation: ref('stg_suppliers')
+    config:
+      schema: snapshots
+      unique_key: supplier_id
+      strategy: check
+      check_cols: [supplier_name, state, lead_time_days, reliability_score]
+      table_type: iceberg

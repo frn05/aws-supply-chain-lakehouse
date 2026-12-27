@@ -1,0 +1,62 @@
+name: Deploy (manual, desabilitado por padrão)
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: O que executar
+        type: choice
+        options: [dbt, infrastructure]
+        default: dbt
+concurrency:
+  group: aws-dev
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  infrastructure:
+    if: vars.ENABLE_AWS_DEPLOY == 'true' && inputs.target == 'infrastructure' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: aws-dev
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: aws-actions/setup-sam@v3
+        with:
+          use-installer: true
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - run: sam build --template-file infra/template.yaml
+      - run: >
+          sam deploy --stack-name supply-chain-dev --resolve-s3 --capabilities CAPABILITY_IAM
+          --no-fail-on-empty-changeset
+  dbt:
+    if: vars.ENABLE_AWS_DEPLOY == 'true' && inputs.target == 'dbt' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: aws-dev
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      ATHENA_WORKGROUP: ${{ vars.ATHENA_WORKGROUP }}
+      ATHENA_S3_STAGING_DIR: s3://${{ vars.DATA_LAKE_BUCKET }}/athena-results/
+      ATHENA_S3_DATA_DIR: s3://${{ vars.DATA_LAKE_BUCKET }}/warehouse/
+      GLUE_BRONZE_DATABASE: ${{ vars.GLUE_BRONZE_DATABASE }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_DBT_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - run: docker build -f docker/Dockerfile -t supply-chain-lakehouse:ci .
+      - name: dbt build em Docker
+        run: >
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD":/app
+          -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_SESSION_TOKEN
+          -e AWS_REGION -e ATHENA_WORKGROUP -e ATHENA_S3_STAGING_DIR -e ATHENA_S3_DATA_DIR
+          -e GLUE_BRONZE_DATABASE supply-chain-lakehouse:ci
+          sh -c "dbt deps --project-dir dbt && dbt build --project-dir dbt"

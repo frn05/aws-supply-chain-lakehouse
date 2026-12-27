@@ -1,0 +1,112 @@
+version: 2
+models:
+- name: fct_orders
+  description: REAL. Um pedido.
+  columns:
+  - name: order_id
+    data_tests:
+    - not_null
+    - unique
+  - name: customer_id
+    data_tests:
+    - not_null
+    - relationships:
+        arguments:
+          to: ref('dim_customer')
+          field: customer_id
+  - name: purchase_date
+    data_tests:
+    - not_null
+    - relationships:
+        arguments:
+          to: ref('dim_date')
+          field: date_day
+- name: fct_deliveries
+  description: REAL. Um pedido entregue.
+  columns:
+  - name: order_id
+    data_tests:
+    - not_null
+    - unique
+    - relationships:
+        arguments:
+          to: ref('fct_orders')
+          field: order_id
+  - name: is_on_time
+    data_tests:
+    - not_null
+- name: fct_purchases
+  description: SINTÉTICO. Um item de pedido de compra.
+  columns:
+  - name: supplier_id
+    data_tests:
+    - not_null
+    - relationships:
+        arguments:
+          to: ref('dim_supplier')
+          field: supplier_id
+  - name: warehouse_id
+    data_tests:
+    - not_null
+    - relationships:
+        arguments:
+          to: ref('dim_warehouse')
+          field: warehouse_id
+  - name: product_id
+    data_tests:
+    - not_null
+    - relationships:
+        arguments:
+          to: ref('dim_product')
+          field: product_id
+  data_tests:
+  - dbt_utils.unique_combination_of_columns:
+      arguments:
+        combination_of_columns:
+        - purchase_order_id
+        - po_item_id
+- name: fct_inventory_movements
+  description: SINTÉTICO. Um movimento.
+  columns:
+  - name: movement_id
+    data_tests:
+    - not_null
+    - unique
+  - name: product_id
+    data_tests:
+    - not_null
+    - relationships:
+        arguments:
+          to: ref('dim_product')
+          field: product_id
+  - name: warehouse_id
+    data_tests:
+    - not_null
+    - relationships:
+        arguments:
+          to: ref('dim_warehouse')
+          field: warehouse_id
+- name: fct_inventory_daily
+  description: SINTÉTICO. Produto x armazém x dia.
+  columns:
+  - name: snapshot_date
+    data_tests:
+    - not_null
+    - relationships:
+        arguments:
+          to: ref('dim_date')
+          field: date_day
+  - name: product_id
+    data_tests:
+    - not_null
+    - relationships:
+        arguments:
+          to: ref('dim_product')
+          field: product_id
+  data_tests:
+  - dbt_utils.unique_combination_of_columns:
+      arguments:
+        combination_of_columns:
+        - snapshot_date
+        - warehouse_id
+        - product_id

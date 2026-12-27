@@ -1,0 +1,30 @@
+{
+  "Comment": "Validação e registro de cargas Bronze. Não executa dbt.",
+  "StartAt": "DiscoverManifest",
+  "States": {
+    "DiscoverManifest": {
+      "Type": "Task",
+      "Resource": "${DiscoverManifestArn}",
+      "Retry": [{"ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException"], "IntervalSeconds": 2, "MaxAttempts": 3, "BackoffRate": 2}],
+      "Next": "HasManifest"
+    },
+    "HasManifest": {
+      "Type": "Choice",
+      "Choices": [{"Variable": "$.found", "BooleanEquals": true, "Next": "ValidateFiles"}],
+      "Default": "NothingToDo"
+    },
+    "NothingToDo": {"Type": "Succeed"},
+    "ValidateFiles": {
+      "Type": "Task",
+      "Resource": "${ValidateFilesArn}",
+      "Retry": [{"ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException"], "IntervalSeconds": 2, "MaxAttempts": 3, "BackoffRate": 2}],
+      "Next": "RegisterIngestion"
+    },
+    "RegisterIngestion": {
+      "Type": "Task",
+      "Resource": "${RegisterIngestionArn}",
+      "Retry": [{"ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException"], "IntervalSeconds": 2, "MaxAttempts": 3, "BackoffRate": 2}],
+      "End": true
+    }
+  }
+}

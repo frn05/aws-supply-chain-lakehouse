@@ -1,0 +1,12 @@
+version: 2
+models:
+- name: int_order_deliveries
+  description: REAL. Prazos por pedido entregue.
+- name: int_order_items_enriched
+  description: REAL. Itens com pedido e produto.
+- name: int_purchase_order_receipts
+  description: SINTÉTICO. Recebimentos por item.
+- name: int_supplier_performance
+  description: SINTÉTICO. Desempenho por fornecedor.
+- name: int_inventory_movements
+  description: SINTÉTICO. Movimentos.

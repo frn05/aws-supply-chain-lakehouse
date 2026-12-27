@@ -1,0 +1,9 @@
+{
+  "ProjectName": "supply-chain",
+  "Environment": "dev",
+  "ScheduleState": "DISABLED",
+  "AthenaBytesScannedCutoff": "1073741824",
+  "GitHubRepository": "",
+  "GitHubOidcProviderArn": "",
+  "GitHubEnvironment": "aws-dev"
+}

@@ -1,0 +1,21 @@
+name: dbt validation
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  parse:
+    runs-on: ubuntu-latest
+    env:
+      DBT_PROFILES_DIR: ${{ github.workspace }}/dbt
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -r docker/requirements.txt
+      - run: dbt deps --project-dir dbt
+      # parse não conecta ao Athena: valida Jinja, refs, sources e YAML.
+      - run: dbt parse --project-dir dbt

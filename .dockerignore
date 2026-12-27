@@ -1,0 +1,11 @@
+.git
+.env*
+.aws
+data/raw/**
+data/processed/**
+data/synthetic/**
+**/__pycache__
+dbt/target
+dbt/dbt_packages
+dbt/logs
+.aws-sam
