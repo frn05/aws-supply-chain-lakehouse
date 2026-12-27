@@ -23,30 +23,47 @@ def sources_yaml() -> str:
         {
             "name": source,
             "schema": "{{ var('bronze_schema') }}",
-            "description": "Dados SINTÉTICOS" if source == "synthetic" else "Dataset público Olist",
+            "description": (
+                "Dados SINTÉTICOS"
+                if source == "synthetic"
+                else "Dataset público Olist"
+            ),
             "tables": [
                 {
                     "name": name,
                     "identifier": f"{source}_{name}",
-                    "columns": [{"name": c} for c in (*table.columns, *METADATA_COLUMNS)],
+                    "columns": [
+                        {"name": column}
+                        for column in (*table.columns, *METADATA_COLUMNS)
+                    ],
                 }
                 for name, table in tables.items()
             ],
         }
         for source, tables in ALL_TABLES.items()
     ]
-    return HEADER + yaml.safe_dump({"version": 2, "sources": sources}, sort_keys=False, width=100)
+
+    return HEADER + yaml.safe_dump(
+        {"version": 2, "sources": sources},
+        sort_keys=False,
+        width=100,
+    )
 
 
 def glue_tables() -> str:
     blocks = []
+
     for source, tables in ALL_TABLES.items():
         for name, table in tables.items():
-            logical = "Bronze" + "".join(p.title() for p in f"{source}_{name}".split("_"))
-            columns = "\n".join(
-                f"            - {{Name: {c}, Type: string}}"
-                for c in (*table.columns, *METADATA_COLUMNS)
+            logical = "Bronze" + "".join(
+                part.title() for part in f"{source}_{name}".split("_")
             )
+
+            columns = "\n".join(
+                f"            - {{Name: {column}, Type: string}}"
+                for column in (*table.columns, *METADATA_COLUMNS)
+            )
+
             blocks.append(
                 f"""  {logical}:
     Type: AWS::Glue::Table
@@ -56,6 +73,8 @@ def glue_tables() -> str:
       TableInput:
         Name: {source}_{name}
         TableType: EXTERNAL_TABLE
+        PartitionKeys:
+          - {{Name: run_id, Type: string}}
         Parameters: {{classification: parquet, EXTERNAL: "TRUE"}}
         StorageDescriptor:
           Location: !Sub s3://${{DataLakeBucket}}/bronze/tables/{source}/{name}/
@@ -67,12 +86,14 @@ def glue_tables() -> str:
 {columns}
 """
             )
+
     return "\n".join(blocks)
 
 
 def render_template(current: str) -> str:
-    head, rest = current.split(BEGIN)
-    _, tail = rest.split(END)
+    head, rest = current.split(BEGIN, maxsplit=1)
+    _, tail = rest.split(END, maxsplit=1)
+
     return head + BEGIN + glue_tables() + "\n" + END + tail
 
 
@@ -81,15 +102,26 @@ def main() -> int:
         SOURCES: sources_yaml(),
         TEMPLATE: render_template(TEMPLATE.read_text(encoding="utf-8")),
     }
+
     stale = [
-        p for p, text in expected.items() if not p.exists() or p.read_text(encoding="utf-8") != text
+        path
+        for path, content in expected.items()
+        if not path.exists()
+        or path.read_text(encoding="utf-8") != content
     ]
+
     if "--check" in sys.argv:
         for path in stale:
             print(f"desatualizado: {path.relative_to(ROOT)}")
         return 1 if stale else 0
+
     for path in stale:
-        path.write_text(expected[path], encoding="utf-8")
+        path.write_text(
+            expected[path],
+            encoding="utf-8",
+            newline="\n",
+        )
+
     return 0
 
 
