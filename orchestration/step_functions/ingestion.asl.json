@@ -1,29 +1,76 @@
 {
-  "Comment": "Validação e registro de cargas Bronze. Não executa dbt.",
+  "Comment": "Validacao e registro de cargas Bronze. Nao executa dbt.",
   "StartAt": "DiscoverManifest",
   "States": {
     "DiscoverManifest": {
       "Type": "Task",
       "Resource": "${DiscoverManifestArn}",
-      "Retry": [{"ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException"], "IntervalSeconds": 2, "MaxAttempts": 3, "BackoffRate": 2}],
+      "Parameters": {
+        "source.$": "$.source"
+      },
+      "ResultPath": "$.discovery",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
       "Next": "HasManifest"
     },
     "HasManifest": {
       "Type": "Choice",
-      "Choices": [{"Variable": "$.found", "BooleanEquals": true, "Next": "ValidateFiles"}],
+      "Choices": [
+        {
+          "Variable": "$.discovery.found",
+          "BooleanEquals": true,
+          "Next": "ValidateFiles"
+        }
+      ],
       "Default": "NothingToDo"
     },
-    "NothingToDo": {"Type": "Succeed"},
+    "NothingToDo": {
+      "Type": "Succeed"
+    },
     "ValidateFiles": {
       "Type": "Task",
       "Resource": "${ValidateFilesArn}",
-      "Retry": [{"ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException"], "IntervalSeconds": 2, "MaxAttempts": 3, "BackoffRate": 2}],
+      "Parameters": {
+        "manifest_key.$": "$.discovery.manifest_key"
+      },
+      "ResultPath": "$.validation",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
       "Next": "RegisterIngestion"
     },
     "RegisterIngestion": {
       "Type": "Task",
       "Resource": "${RegisterIngestionArn}",
-      "Retry": [{"ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException"], "IntervalSeconds": 2, "MaxAttempts": 3, "BackoffRate": 2}],
+      "InputPath": "$.validation",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
       "End": true
     }
   }
