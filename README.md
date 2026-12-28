@@ -1,14 +1,11 @@
 # AWS Supply Chain Lakehouse
 
-Projeto de portfólio de Engenharia de Dados para integrar dados de e-commerce da Olist e
-dados sintéticos de cadeia de suprimentos em um lakehouse na AWS.
+Projeto de portfólio de Engenharia de Dados que integra dados públicos de e-commerce da
+Olist com dados sintéticos de cadeia de suprimentos em um lakehouse na AWS.
 
-O projeto usa Python para gerar e validar dados, Apache Iceberg e Amazon Athena para
-transformações, dbt para modelagem e testes, AWS SAM para infraestrutura e GitHub Actions
-para validação contínua.
-
-> Este repositório é um projeto funcional para ambiente local e validação AWS. Recursos
-> adicionais só são descritos como implantados quando há evidência verificável.
+O projeto combina Python, Amazon S3, AWS Glue, Amazon Athena, Apache Iceberg, dbt,
+AWS SAM e GitHub Actions para demonstrar ingestão, catalogação, transformação,
+modelagem dimensional e validação de dados.
 
 ## Problema de negócio
 
@@ -20,26 +17,43 @@ Uma operação de supply chain precisa responder:
 - Onde ocorre ruptura de estoque?
 - Qual é o giro e a cobertura de estoque?
 
-O dataset Olist fornece dados reais de pedidos, clientes, vendedores, produtos e entregas.
-Os dados sintéticos complementam fornecedores, compras, recebimentos, estoque e reposição.
+Os dados da Olist fornecem pedidos, clientes, vendedores, produtos e entregas reais.
+Os dados sintéticos complementam fornecedores, compras, recebimentos, estoque e
+movimentações. As conclusões sintéticas demonstram técnicas analíticas e não representam
+eventos reais de uma empresa.
 
 ## Arquitetura
 
 ```mermaid
 flowchart LR
-    O[CSVs Olist] --> I[Python: contratos e validação]
+    O[CSVs Olist] --> I[Python: validação e Parquet]
     G[Gerador sintético] --> I
-    I --> B[(S3 Bronze: Parquet)]
-    E[EventBridge: desabilitado] --> S[Step Functions]
-    S --> L[Lambdas]
-    L --> H[Manifesto e histórico Bronze]
-    B --> A[Athena Engine 3]
+    I --> B[(S3 Bronze)]
     C[Glue Data Catalog] --- B
-    D[dbt Core em Docker] --> A
-    A --> SI[(Silver Iceberg)] --> GO[(Gold Iceberg)]
+    B --> A[Athena Engine 3]
+    D[dbt Core] --> A
+    A --> S[(Silver Iceberg)]
+    S --> Gd[(Gold Iceberg)]
+    SF[Step Functions] --> L[Lambdas]
+    EB[EventBridge] --> SF
 ```
 
-A arquitetura detalhada está em [docs/architecture.md](docs/architecture.md).
+O diagrama apresenta o fluxo planejado e configurado. Os componentes abaixo possuem
+estado de evidência diferente:
+
+| Componente | Estado confirmado |
+|---|---|
+| CloudFormation/SAM | Stack `supply-chain-dev` em `CREATE_COMPLETE`, com 34 recursos |
+| S3 | Bucket criado e cargas Bronze enviadas |
+| Glue | 17 tabelas Bronze registradas |
+| Athena | Contagens Bronze validadas e fatos Gold consultáveis |
+| dbt Athena | Dois fatos de estoque reconstruídos e 11 testes históricos aprovados |
+| EventBridge | Configurado, mas desabilitado |
+| Step Functions | Template e máquina de estados configurados; não há evidência de execução bem-sucedida |
+| GitHub OIDC | Configurado no template/workflow; não efetivamente exercitado |
+| Snapshots dbt | Recursos presentes no projeto; execução bem-sucedida não comprovada |
+
+Decisões detalhadas em [docs/architecture.md](docs/architecture.md).
 
 ## Stack tecnológica
 
@@ -55,167 +69,169 @@ A arquitetura detalhada está em [docs/architecture.md](docs/architecture.md).
 - AWS Step Functions
 - Amazon EventBridge
 - AWS SAM / CloudFormation
-- GitHub Actions e AWS OIDC
+- GitHub Actions
+- GitHub OIDC para AWS
 
 ## Status do projeto
 
-| Situação | Conteúdo |
+| Status | Evidência |
 |---|---|
-| Implementado e testado localmente | Gerador sintético, contratos CSV, validação, geração Bronze em Parquet, Lambdas com fakes de S3 e testes unitários |
-| Validado estaticamente | Template SAM, máquina de estados, workflows, dbt project e links internos |
-| Implantado na AWS | Stack CloudFormation `supply-chain-dev` em `CREATE_COMPLETE`, com 34 recursos e bucket S3 criado; cargas Bronze enviadas e 17 tabelas Bronze registradas no Glue |
-| Executado contra Athena | 1.730.905 registros Bronze validados nas 17 tabelas; fatos Gold materializados e consultáveis; os dois fatos de estoque reconstruídos como tabelas Iceberg com particionamento mensal |
+| Implementado e testado localmente | Gerador sintético, contratos CSV, conversão Bronze, validadores, Lambdas com fakes de S3 e testes unitários |
+| Validado estaticamente | Template SAM, máquina de estados, workflows, projeto dbt e links internos |
+| Implantado na AWS | Stack `supply-chain-dev` em `CREATE_COMPLETE`, com 34 recursos, bucket criado e cargas Bronze enviadas |
+| Executado contra Athena | 1.730.905 registros Bronze validados nas 17 tabelas; fatos Gold materializados e consultáveis |
 | Validado por dbt no Athena | 11 testes dos dois fatos de estoque aprovados em execução histórica |
-| Planejado ou não comprovado | Dashboard de BI, testes de integração AWS completos, alarmes e alertas; execução bem-sucedida da Step Functions e exercício efetivo do OIDC não comprovados |
+| Pendente ou não comprovado | Dashboard de BI, testes completos de integração AWS, alarmes, execução bem-sucedida da Step Functions e exercício efetivo do OIDC |
 
-A implantação acima está limitada aos recursos e execuções historicamente confirmados:
-não generaliza que todos os componentes AWS foram testados.
-
-O histórico de números documentado abaixo não substitui capturas atuais. Os números são
-informações validadas em data anterior e devem ser reconferidos antes de publicação.
+Esta classificação não afirma que todos os componentes AWS foram implantados ou testados.
 
 ## Fontes de dados
 
-- **Olist:** dados públicos de e-commerce. Licença CC BY-NC-SA 4.0. Os CSVs não são
-  distribuídos neste repositório. Download e contratos em [docs/data_sources.md](docs/data_sources.md).
+- **Olist:** dados públicos de e-commerce distribuídos sob licença CC BY-NC-SA 4.0.
+  Os CSVs não são publicados neste repositório. Consulte
+  [docs/data_sources.md](docs/data_sources.md).
 - **Sintéticos:** fornecedores, ordens de compra, recebimentos, inventário e movimentações.
-  Seed fixa `42`, período `2017-01-01` a `2018-08-31` e identificação pelo campo
+  Configurados com seed `42`, período de `2017-01-01` a `2018-08-31` e campo
   `is_synthetic`.
 
 ## Fluxo de dados
 
-1. CSVs são validados por contratos centralizados.
+1. Os CSVs são validados por contratos centralizados.
 2. Cada carga recebe um `run_id` UTC.
-3. O pipeline grava CSV original, Parquet, colunas de auditoria e manifesto.
+3. O pipeline gera o CSV original, arquivos Parquet e um manifesto.
 4. O upload envia os objetos para os prefixos Bronze no S3.
-5. As Lambdas localizam o manifesto, verificam os arquivos e registram o histórico.
+5. As Lambdas localizam e validam o manifesto e registram o histórico.
 6. O dbt lê as fontes Bronze pelo Glue Data Catalog.
 7. O staging cria tabelas tipadas e deduplicadas na Silver.
 8. Os marts criam dimensões e fatos Iceberg na Gold.
-9. Snapshots registram mudanças históricas de produtos e fornecedores.
 
-## Camadas
+## Camadas de dados
 
-| Camada | Armazenamento | Conteúdo |
+| Camada | Localização | Conteúdo |
 |---|---|---|
-| Bronze | S3 `bronze/files/` e `bronze/tables/` | CSV original e Parquet externo; particionamento Hive por `run_id` |
-| Silver | S3 `warehouse/`, schema `supply_chain_dev_silver` | Tabelas e views Iceberg tipadas e deduplicadas |
+| Bronze | S3 `bronze/files/` e `bronze/tables/` | Arquivos originais e Parquet externos; partição Hive por `run_id` |
+| Silver | S3 `warehouse/`, schema `supply_chain_dev_silver` | Tabelas Iceberg tipadas e deduplicadas |
 | Gold | S3 `warehouse/`, schema `supply_chain_dev_gold` | Dimensões e fatos Iceberg |
-| Snapshots | Schema `supply_chain_dev_snapshots` | Histórico SCD Type 2 de produtos e fornecedores |
+| Snapshots | Schema `supply_chain_dev_snapshots` | Histórico SCD Type 2 configurado para produtos e fornecedores |
 
 Os prefixos físicos e os nomes dos schemas podem variar por variáveis de ambiente.
 
 ## Modelagem dbt
 
-O projeto contém staging por fonte, transformações intermediate e marts dimensionais.
+O projeto é organizado em staging, intermediate e marts.
 
 - Dimensões: data, produto, cliente, vendedor, fornecedor e armazém.
 - Fatos: pedidos, entregas, compras, movimentos de estoque e inventário diário.
-- `fct_inventory_daily` e `fct_inventory_movements` são modelos `table` reconstruídos
-  integralmente em cada execução.
-- `fct_inventory_daily` usa particionamento mensal Iceberg por `snapshot_date`.
-- `fct_inventory_movements` usa particionamento mensal Iceberg por `movement_date`.
-- `snp_products` e `snp_suppliers` usam snapshots Iceberg SCD Type 2.
+- `fct_inventory_daily` é uma tabela reconstruída integralmente e particionada
+  mensalmente por `snapshot_date`.
+- `fct_inventory_movements` é uma tabela reconstruída integralmente e particionada
+  mensalmente por `movement_date`.
+- `snp_products` e `snp_suppliers` são snapshots configurados por estratégia `check`.
+
+Os fatos de estoque não são incrementais nem usam `merge`. A reconstrução integral é
+adequada ao gerador determinístico que cria uma carga completa a cada execução.
 
 Detalhes em [docs/data_model.md](docs/data_model.md).
 
-## AWS e orquestração
+## Orquestração AWS
 
-O SAM declara S3, Glue, Athena, Lambdas, Step Functions, um EventBridge Rule e roles IAM.
-O agendamento deve permanecer desabilitado. O workflow de deploy só pode criar recursos
-quando a variável de controle está habilitada e o GitHub environment está configurado.
+O template SAM declara S3, Glue, Athena, Lambdas, Step Functions, EventBridge, log groups
+e roles IAM. A CloudFormation foi implantada historicamente com a stack
+`supply-chain-dev`.
 
-As credenciais podem ser temporárias por AWS SSO ou perfil local. A integração GitHub OIDC
-está configurada no template e no workflow, mas não foi comprovadamente exercitada.
-Access Keys não devem ser adicionadas ao repositório.
+O EventBridge permanece desabilitado. As Lambdas e a Step Functions estão configuradas,
+mas este repositório não apresenta evidência de uma execução bem-sucedida da Step Functions.
 
-Plano de implantação em [docs/aws_deployment.md](docs/aws_deployment.md).
+O GitHub OIDC está definido no template e no workflow, mas não foi efetivamente exercitado.
+As credenciais AWS devem continuar temporárias e não devem ser versionadas.
+
+O plano operacional está em [docs/aws_deployment.md](docs/aws_deployment.md).
 
 ## Testes e validações
 
-- Testes unitários para gerador, contratos, pipeline, Lambdas e validadores.
-- Validação local de SQL com DuckDB; esta validação não prova compatibilidade Athena.
+- Testes unitários para gerador, contratos, pipeline, validadores e Lambdas.
+- Validação local de SQL com DuckDB.
 - dbt generic tests e custom tests.
 - `dbt parse` valida o projeto sem executar consultas.
-- `dbt compile` gera SQL sem depender da execução dos modelos.
+- `dbt compile` compila o projeto sem executar os modelos.
 - Testes de integração AWS estão pendentes.
 
-O conteúdo declarado em `manifest.json` representa recursos encontrados pelo dbt. Somente
-um resultado registrado em `run_results.json` comprova uma execução específica.
+Os arquivos `manifest.json` e `run_results.json` representam recursos encontrados e
+execuções registradas separadamente. A presença de uma data test no manifest não comprova
+uma execução bem-sucedida.
 
 ## Evidências do projeto
 
-Esta seção deve conter apenas screenshots e outputs obtidos na conta ou ferramenta usada
-para este projeto.
+As imagens abaixo são capturas reais armazenadas neste repositório.
 
-Estrutura sugerida:
+### AWS
 
-```text
-docs/images/aws/
-docs/images/dbt/
-```
+| Evidência | Captura | O que comprova |
+|---|---|---|
+| Bucket e prefixos principais | [aws-s3-bucket.png](docs/images/aws-s3-bucket.png) | Estrutura do bucket S3 e prefixos `athena-results`, `bronze`, `warehouse` e `backups` |
+| Layout de dados no warehouse | [aws-s3-warehouse.png](docs/images/aws-s3-warehouse.png) | Organização física das tabelas Iceberg dentro de `warehouse/` |
+| Tabelas Gold no Glue | [aws-glue-gold-tables.png](docs/images/aws-glue-gold-tables.png) | Organização das dimensões e fatos no database Gold |
+| Contagens dos fatos no Athena | [aws-athena-gold-validation.png](docs/images/aws-athena-gold-validation.png) | Consulta e contagens históricas de `fct_inventory_daily` e `fct_inventory_movements` |
+| Definição da máquina de estados | [aws-step-functions-execution.png](docs/images/aws-step-functions-execution.png) | Estado da definição implantada da máquina; a imagem não mostra uma execução bem-sucedida |
 
-Capturas a adicionar somente quando existirem:
+### dbt
 
-- AWS: layout do S3, tabelas Glue, consultas Athena, Step Functions, Lambdas,
-  EventBridge desabilitado, stack CloudFormation e role OIDC.
-- dbt: `dbt parse`, `dbt compile`, `dbt run/build`, `dbt test`, snapshots,
-  documentação/linhagem e contagens Gold.
+| Evidência | Captura | O que comprova |
+|---|---|---|
+| Sources | [dbt-sources.png](docs/images/dbt-sources.png) | Interface de documentação dos sources Olist |
+| Linhagem geral | [dbt-lineage-overview.png](docs/images/dbt-lineage-overview.png) | Relações de models, sources e dependências observadas no dbt |
+| Linhagem do inventário diário | [dbt-lineage-inventory-daily.png](docs/images/dbt-lineage-inventory-daily.png) | Dependência de `synthetic.inventory` até `stg_inventory`, `fct_inventory_daily` e KPI |
 
-Capturas existentes que não expõem credenciais ou dados sensíveis podem ser exibidas aqui
-e devem ser verificadas novamente antes da publicação:
+Nenhuma imagem deve ser usada para inferir credenciais, IDs de conta, tokens ou recursos
+não visíveis na captura.
 
-- [Linhagem dbt](docs/images/dbt-lineage-overview.png)
-- [Linhagem do fato de inventário diário](docs/images/dbt-lineage-inventory-daily.png)
-- [Sources dbt](docs/images/dbt-sources.png)
-- [Validação Athena dos fatos de estoque](docs/images/aws-athena-gold-validation.png)
+## Resultados históricos confirmados
 
-As demais capturas AWS locais devem passar por revisão de PII/conta antes da publicação.
-Não devem ser usadas imagens genéricas como evidência. Nenhuma captura pode mostrar
-Access Keys, tokens, IDs de sessão, IDs de conta ou dados pessoais desnecessários.
+Os seguintes resultados são históricos e não representam uma nova execução no momento
+da leitura deste README:
 
-## Resultados históricos
-
-Os números abaixo são resultados históricos confirmados e não representam nova execução:
-
-- Stack `supply-chain-dev`: `CREATE_COMPLETE`, com 34 recursos.
+- Stack CloudFormation `supply-chain-dev`: `CREATE_COMPLETE`.
+- 34 recursos na stack.
 - Bucket S3 criado e cargas Bronze enviadas.
 - 17 tabelas Bronze registradas no Glue.
-- 1.730.905 registros validados no Athena nas 17 tabelas Bronze.
+- 1.730.905 registros Bronze validados no Athena nas 17 tabelas.
 - Fatos Gold materializados e consultáveis no Athena.
 - `fct_inventory_daily`: 91.200 registros.
 - `fct_inventory_movements`: 76.337 registros.
 - Os dois fatos foram reconstruídos como tabelas Iceberg com particionamento mensal.
-- 11 testes dbt dos dois fatos aprovados.
+- 11 testes dbt dos dois fatos aprovados em execução histórica.
 - Zero duplicidades nas chaves compostas verificadas.
-- Período sintético dos fatos: `2017-01-01` a `2018-08-31`.
+- Período dos fatos sintéticos: `2017-01-01` a `2018-08-31`.
 
-Historicamente, o manifesto dbt também registrou 30 modelos, 98 data tests declarados,
-17 sources e 2 snapshots. Esses números não significam que todos os snapshots ou os 98
-testes foram executados com sucesso.
+Historicamente, o manifesto dbt registrou 30 modelos, 98 data tests declarados,
+17 sources e 2 snapshots. Esses números representam recursos declarados no manifesto e
+não significam que todos os testes ou snapshots foram executados com sucesso.
 
 ## Segurança
 
 - Bucket privado com bloqueio de acesso público.
 - SSE-S3 e transporte HTTPS obrigatório.
-- OIDC com subject limitado ao repositório e ao environment GitHub.
-- Lambdas com permissões específicas para os prefixos usados.
-- Nenhuma Access Key ou secret deve ser versionada.
+- OIDC restrito ao repositório e ao environment GitHub no template.
+- Lambdas com permissões específicas para os prefixos necessários.
+- Access Keys e secrets não devem ser versionados.
+
+O exercício efetivo do GitHub OIDC não está comprovado.
 
 ## Custos
 
 Os recursos potencialmente cobrados incluem S3, Athena, Glue, Lambda, Step Functions,
-CloudWatch Logs e GitHub Actions. Leia [docs/cost_analysis.md](docs/cost_analysis.md)
-antes de qualquer deploy ou consulta AWS.
+CloudWatch Logs e GitHub Actions.
 
-O limite de bytes por consulta é uma proteção técnica, não uma garantia de custo zero.
+Consulte [docs/cost_analysis.md](docs/cost_analysis.md) antes de executar deploy ou
+consultas AWS. O limite de bytes por consulta é uma proteção técnica e não um limite
+mensal garantido.
 
 ## Execução local
 
 Pré-requisitos:
 
 - Docker Desktop ou Docker Engine.
-- GNU Make no Linux/macOS/WSL.
+- GNU Make no Linux, macOS ou WSL.
 - Python 3.12 para execução sem Docker.
 
 ```bash
@@ -226,7 +242,7 @@ make ingest-synthetic
 make check
 ```
 
-Para a Olist, baixe os CSVs autorizados em `data/raw/olist/` e execute:
+Para baixar e processar a Olist:
 
 ```bash
 make ingest-olist
@@ -239,27 +255,23 @@ python -m venv .venv
 source .venv/bin/activate
 pip install -r docker/requirements.txt
 pytest
-export ATHENA_S3_STAGING_DIR=s3://example/athena-results/
-export ATHENA_S3_DATA_DIR=s3://example/warehouse/
 dbt deps --project-dir dbt
 dbt parse --project-dir dbt
 ```
-
-Este projeto não pressupõe Docker instalado ou AWS configurada para testes locais.
 
 ## Execução na AWS
 
 Não execute deploy ou consultas AWS sem revisar custos e credenciais.
 
-1. Configure AWS SSO ou perfil local temporário.
+1. Configure AWS SSO ou um perfil local temporário.
 2. Revise o template SAM.
-3. Implante manualmente com o SAM e mantenha `ScheduleState=DISABLED`.
-4. Preencha o `.env` apenas com os valores necessários e ignore-o pelo Git.
+3. Implante manualmente e mantenha `ScheduleState=DISABLED`.
+4. Configure `.env` com os valores de bucket e workgroup necessários.
 5. Faça upload das cargas Bronze.
-6. Execute a máquina de estados manualmente.
-7. Rode `dbt build` somente após o ambiente estar disponível.
+6. Execute a máquina de estados somente quando a conta estiver pronta.
+7. Execute o dbt apenas após a validação dos recursos AWS.
 
-Os passos detalhados estão em [docs/aws_deployment.md](docs/aws_deployment.md).
+Os detalhes estão em [docs/aws_deployment.md](docs/aws_deployment.md).
 
 ## Limitações conhecidas
 
@@ -267,25 +279,33 @@ Os passos detalhados estão em [docs/aws_deployment.md](docs/aws_deployment.md).
 - Os testes de integração AWS não estão implementados.
 - A validação DuckDB não prova compatibilidade Athena/Iceberg.
 - Os dados sintéticos não representam demanda real da Olist.
-- O snapshot de 98 testes no manifest representa testes declarados, não resultados executados.
-- A Step Functions não possui evidência de execução bem-sucedida neste projeto.
-- O OIDC não foi comprovadamente exercitado.
-- Não foi comprovado que todos os snapshots dbt foram executados com sucesso.
+- O manifesto não comprova a execução dos 98 testes declarados.
+- Não há evidência de execução bem-sucedida da Step Functions.
+- Não há evidência de GitHub OIDC efetivamente exercitado.
+- Não há evidência de todos os snapshots dbt executados com sucesso.
 - Dashboard de BI não está implementado.
 
 ## Estrutura do repositório
 
 ```text
-data/             dados locais ignorados pelo Git
-dbt/              projetos, modelos, snapshots, seeds e testes dbt
-docker/           imagem e dependências
-docs/             documentação técnica
-infra/            template SAM/CloudFormation
-ingestion/        contratos, gerador, validação e pipeline Bronze
-orchestration/    Lambdas e Step Functions
-scripts/          geração de schemas e validações
-tests/            testes unitários e data quality
-.github/workflows/ validação e deploy manual controlado
+data/
+  raw/
+  synthetic/
+  processed/
+dbt/
+  models/
+  snapshots/
+  seeds/
+  analyses/
+  tests/
+docker/
+docs/
+infra/
+ingestion/
+orchestration/
+scripts/
+tests/
+.github/workflows/
 ```
 
 ## Licença
