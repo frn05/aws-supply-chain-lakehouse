@@ -66,7 +66,8 @@ models:
         - purchase_order_id
         - po_item_id
 - name: fct_inventory_movements
-  description: SINTÉTICO. Um movimento.
+  description: SINTÉTICO. Um movimento de estoque. Modelo table reconstruído integralmente
+    e particionado mensalmente por movement_date.
   columns:
   - name: movement_id
     data_tests:
@@ -87,7 +88,8 @@ models:
           to: ref('dim_warehouse')
           field: warehouse_id
 - name: fct_inventory_daily
-  description: SINTÉTICO. Produto x armazém x dia.
+  description: SINTÉTICO. Produto x armazém x dia. Modelo table reconstruído integralmente
+    e particionado mensalmente por snapshot_date.
   columns:
   - name: snapshot_date
     data_tests:
@@ -103,6 +105,13 @@ models:
         arguments:
           to: ref('dim_product')
           field: product_id
+  - name: warehouse_id
+    data_tests:
+    - not_null
+    - relationships:
+        arguments:
+          to: ref('dim_warehouse')
+          field: warehouse_id
   data_tests:
   - dbt_utils.unique_combination_of_columns:
       arguments:

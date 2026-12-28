@@ -65,9 +65,15 @@ venda é uma evolução planejada.
 
 O estoque é valorizado pelo custo base do produto, não por custo médio ponderado das compras.
 
-## Histórico e incrementais
+## Histórico e materializações
 
 - `snp_products` e `snp_suppliers`: estratégia `check`. Alterações só são capturadas quando
   `dbt snapshot` (ou `build`) roda.
-- `fct_inventory_movements` e `fct_inventory_daily`: `merge` por `_ingested_at`. Linhas
-  removidas da origem permanecem; use `dbt build --full-refresh` ao mudar parâmetros do gerador.
+- `fct_inventory_daily` é uma tabela Iceberg reconstruída integralmente e particionada
+  mensalmente por `snapshot_date`. O grão é produto × armazém × dia.
+- `fct_inventory_movements` é uma tabela Iceberg reconstruída integralmente e particionada
+  mensalmente por `movement_date`. O grão é um movimento de estoque.
+- Os dois fatos não são incrementais nem usam `merge`; o gerador determina um snapshot
+  completo determinístico em cada execução.
+- A Bronze usa particionamento Hive por `run_id`, independente do particionamento mensal
+  Iceberg dos fatos.

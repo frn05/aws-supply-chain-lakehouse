@@ -1,42 +1,59 @@
-# Relatório de revisão corretiva
+# Relatório de revisão
 
-Data da revisão: 2026-12-26
+Data da revisão inicial: 2026-12-26
+
+Atualização documental: 2026-12-28
 
 ## Correções aplicadas
 
-1. Removido `archive.zip` (44.717.580 bytes), que continha o pacote de dados Olist. Nenhum CSV original do Olist acompanha esta entrega.
-2. `AthenaWorkGroup.WorkGroupConfiguration.EnforceWorkGroupConfiguration` alterado para `true`, para impor o output location, criptografia e limite de bytes examinados configurados no Workgroup.
-3. As 17 tabelas Glue Bronze agora declaram a partição Hive `run_id` (`PartitionKeys`).
-4. Adicionado `scripts/register_bronze_partitions.py`, que descobre diretórios `run_id=...` no S3 e registra as partições via Glue `BatchCreatePartition`, sem ler os objetos Parquet.
-5. IAM da role dbt: permissões Glue de leitura deixaram de usar databases/tabelas de toda a conta e foram limitadas aos databases do projeto; `s3:ListBucket` agora exige prefixos Bronze, warehouse e resultados Athena.
-6. Documentação operacional atualizada para explicar a descoberta de partições e o passo manual após ingestões.
+1. Foi removido o artefato `archive.zip` com 44.717.580 bytes. Nenhum dado Olist ou arquivo Olist original deve ser rastreado no Git.
+2. `AthenaWorkGroup.WorkGroupConfiguration.EnforceWorkGroupConfiguration` usa `true`, para impor o output location, criptografia e limite de bytes configurados no workgroup.
+3. As 17 tabelas Glue Bronze declaradas usam a partição Hive `run_id`.
+4. O script `scripts/register_bronze_partitions.py` descobre diretórios `run_id=...` no S3 e registra partições via Glue `BatchCreatePartition`.
+5. A política da role dbt limita leitura de Glue e S3 aos recursos do projeto.
+6. A documentação operacional diferencia ingestão, registro de partições e execução dbt.
 
-## Verificações executadas
+## Verificações da revisão inicial
 
 | Verificação | Resultado | Observação |
 |---|---|---|
 | Remoção de `archive.zip` | PASSOU | Ausente no pacote revisado |
-| Busca por CSVs originais Olist | PASSOU | Nenhum arquivo `*_dataset.csv` ou CSV de origem incluído |
-| Sintaxe Python (compileall / AST) | PASSOU | Código e testes compilam sintaticamente |
-| Parse de YAML | PASSOU | Inclui template CloudFormation com tags intrínsecas reconhecidas pelo parser de revisão |
+| Busca por CSVs originais Olist | PASSOU | Nenhum arquivo Olist rastreado no Git; arquivos locais devem permanecer ignorados |
+| Sintaxe Python | PASSOU | Código e testes compilam sintaticamente |
+| Parse de YAML | PASSOU | Template reconhecido pelo parser da revisão |
 | JSON da Step Functions | PASSOU | JSON válido |
-| Athena Workgroup enforce | PASSOU | Valor `true` verificado no template |
-| Glue Bronze partition keys | PASSOU | 17 de 17 tabelas declaram `run_id` |
-| Pytest | BLOQUEADO | Coleta falhou por ausência de `duckdb` e `pyarrow` no ambiente |
-| Testes dentro do Docker | NÃO EXECUTADO | Docker não está instalado/disponível neste ambiente |
-| `sam validate` / `sam build` | NÃO EXECUTADO | AWS SAM CLI não está instalado/disponível |
-| `cfn-lint` | NÃO EXECUTADO | cfn-lint não está instalado/disponível |
-| `dbt deps` / `dbt parse` | NÃO EXECUTADO | dbt não está instalado/disponível; não houve validação online do adaptador |
-| Deploy AWS | NÃO EXECUTADO | Nenhum recurso foi criado ou alterado na conta AWS |
+| Athena Workgroup enforce | PASSOU | Valor `true` no template |
+| Partições Glue Bronze | PASSOU | 17 de 17 tabelas declaram `run_id` |
+| Pytest | BLOQUEADO | Dependências não estavam disponíveis no ambiente da revisão |
+| Testes dentro do Docker | NÃO EXECUTADO | Docker não estava disponível |
+| `sam validate` / `sam build` | NÃO EXECUTADO | AWS SAM CLI não estava disponível |
+| `cfn-lint` | NÃO EXECUTADO | cfn-lint não estava disponível |
+| `dbt deps` / `dbt parse` | NÃO EXECUTADO | dbt não estava disponível |
+| Deploy AWS | NÃO EXECUTADO | Nenhum recurso foi criado ou alterado |
 
-## Limitações e pendências conhecidas
+## Evidências de dbt encontradas depois da revisão inicial
 
-- O registro das partições é uma etapa manual após a ingestão. A Step Function atual valida manifestos e grava histórico, mas ainda não chama Glue `BatchCreatePartition`.
-- A compatibilidade efetiva das versões dbt Core/dbt-athena e a execução dos modelos Iceberg precisam ser confirmadas em Docker e contra um Athena Engine 3 real. O pacote mantém versões fixadas, mas a revisão estática não prova compatibilidade de runtime.
-- O template cria a role dbt OIDC de forma condicional, mas pressupõe que o provedor OIDC GitHub já exista. A role usada pelo workflow de implantação de infraestrutura é externa e deve ser criada/revisada separadamente; não confundir com a role dbt.
-- O Pytest precisa ser repetido no Docker definido pelo projeto, com as dependências do `docker/requirements.txt` instaladas.
-- A revisão do IAM é estática. A política final deve ser validada com IAM Access Analyzer e testes de autorização antes de produção. O script de partições requer permissões Glue e S3 adicionais na identidade que o executa, descritas na documentação.
+Os artefatos locais existentes registram execuções realizadas no adaptador Athena:
+
+- `manifest.json` declara 30 modelos, 98 data tests, 17 sources e 2 snapshots.
+- `run_results.json` registra 11 testes selecionados dos fatos de estoque como aprovados.
+- Os dois fatos usam `materialized='table'` e particionamento mensal Iceberg.
+
+O conteúdo do manifesto não substitui o resultado de uma execução. Snapshots e integrações
+AWS não devem ser descritos como implantados ou aprovados sem capturas ou logs atuais.
+
+## Limitações conhecidas
+
+- O registro das partições Bronze continua manual.
+- A compatibilidade final dos modelos Iceberg precisa ser confirmada em Docker e Athena.
+- O template cria a role dbt OIDC de forma condicional e pressupõe o provedor OIDC já criado.
+- A role usada pelo workflow de infraestrutura não é criada pelo template.
+- A revisão do IAM é estática e deve ser validada pela conta AWS antes de produção.
+- Os testes de integração AWS continuam pendentes.
 
 ## Segurança e custos
 
-Nenhum deploy foi executado. Nenhuma credencial foi incluída. O bucket permanece privado por padrão, com bloqueio de acesso público e negação de transporte sem TLS. Antes de implantar, revisar retenção/versionamento S3, custos de consultas Athena e retenção de logs.
+Nenhum deploy foi executado nesta revisão documental. Nenhuma credencial foi adicionada.
+O bucket declarado permanece privado por padrão, com bloqueio de acesso público e
+transporte sem TLS negado. Antes de implantar, revisar retenção, versionamento,
+custos Athena e retenção de logs.

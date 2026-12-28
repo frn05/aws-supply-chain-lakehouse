@@ -10,6 +10,10 @@ jobs:
     runs-on: ubuntu-latest
     env:
       DBT_PROFILES_DIR: ${{ github.workspace }}/dbt
+      AWS_REGION: us-east-2
+      ATHENA_WORKGROUP: supply-chain-dev
+      ATHENA_S3_STAGING_DIR: s3://example/athena-results/
+      ATHENA_S3_DATA_DIR: s3://example/warehouse/
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

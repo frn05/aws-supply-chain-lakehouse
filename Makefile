@@ -41,7 +41,7 @@ dbt-deps:
 	$(RUN) dbt deps --project-dir dbt
 
 dbt-parse: dbt-deps
-	$(RUN) dbt parse --project-dir dbt
+	$(RUN) sh -c 'ATHENA_S3_STAGING_DIR=s3://example/athena-results/ ATHENA_S3_DATA_DIR=s3://example/warehouse/ dbt parse --project-dir dbt'
 
 # Usa a AWS e pode gerar custos. Exige infraestrutura implantada.
 dbt-build:

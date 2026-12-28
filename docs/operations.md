@@ -4,7 +4,8 @@
 
 1. Atualizar arquivos em `data/raw/olist/` ou gerar sintéticos.
 2. `python -m ingestion.pipeline.cli --source <olist|synthetic> --upload`.
-3. Executar a máquina de estados com `{"source": "<fonte>"}` e conferir o sucesso.
+3. Quando implantada na AWS, executar a máquina de estados com `{"source": "<fonte>"}` e
+   conferir o estado da execução antes de continuar.
 4. Só então rodar `dbt build`. Essa ordem é manual: nada impede o dbt de rodar antes.
 5. `dbt docs generate` para documentação e linhagem.
 
@@ -16,12 +17,15 @@
 | Lambda: `tamanho divergente` | Reenviar a carga (gera novo `run_id`) |
 | Upload interrompido | O manifesto não sobe, mas os Parquet já enviados são visíveis à Bronze. Refaça a carga completa **antes** de rodar o dbt |
 | Athena: limite de bytes | Investigar a consulta antes de aumentar o limite |
-| Incremental desatualizado após mudar o gerador | `dbt build --full-refresh --select fct_inventory_movements fct_inventory_daily` |
+| Fatos de estoque desatualizados após mudança do gerador | Reexecutar `dbt run --select fct_inventory_movements fct_inventory_daily`; esses modelos são `table` e reconstruem o snapshot completo |
 
 ## Reprocessamento e rollback
 
 O histórico fica em `bronze/`. Como a Silver usa o maior `run_id`, para voltar a uma carga
 anterior reenvie os arquivos originais dela como nova execução.
+
+Os fatos `fct_inventory_daily` e `fct_inventory_movements` são reconstruídos integralmente
+como modelos `table`. O particionamento mensal é preservado em cada reconstrução.
 
 ## Observabilidade
 

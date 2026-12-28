@@ -1,4 +1,7 @@
-# Plano de implantação (ainda não executado)
+# Plano de implantação
+
+Este documento descreve o que o template SAM declara e os passos planejados. Ele não
+comprova que os recursos foram implantados ou executados em uma conta AWS.
 
 ## Recursos definidos em `infra/template.yaml`
 
@@ -8,7 +11,7 @@ opcionalmente, a role do dbt para o GitHub.
 
 ## Região
 
-Configurável; o exemplo usa `us-east-1`. `sa-east-1` pode ter preços diferentes: compare nas
+Configurável; os exemplos deste repositório usam `us-east-2`. `sa-east-1` pode ter preços diferentes: compare nas
 páginas oficiais. Use a mesma região para todos os recursos.
 
 ## Permissões
@@ -53,6 +56,9 @@ O upload usa suas credenciais locais e o Python do ambiente virtual. Comece pelo
 O `dbt build` constrói tudo, inclusive os modelos da Olist, portanto as duas cargas são
 necessárias. Depois, execute a máquina de estados manualmente com `{"source": "olist"}`.
 
+Não execute esta fase automaticamente. Capturas do console devem confirmar upload, Glue,
+Athena, Step Functions e CloudFormation antes que o README declare recursos implantados.
+
 **Fase 4, GitHub OIDC:**
 
 1. Crie (uma vez por conta) o provedor `token.actions.githubusercontent.com`, audience
@@ -91,3 +97,17 @@ python scripts/register_bronze_partitions.py \
 O script descobre diretórios `run_id=...` no S3 e registra as partições com `BatchCreatePartition`. É idempotente para partições já existentes. Ajuste o nome do database conforme os parâmetros usados no deploy. A role que executa o script precisa de `glue:GetTables`, `glue:BatchCreatePartition` e `s3:ListBucket` limitado aos prefixos `bronze/tables/*`.
 
 **Limitação atual:** a Step Function valida e registra o manifesto de ingestão, mas não chama esse script nem registra partições automaticamente. Na primeira versão, execute o comando após a ingestão. Automatizar esse passo dentro da Lambda de registro é uma evolução posterior e exige adicionar permissões Glue específicas à role da função.
+
+## Evidências necessárias
+
+O SAM não comprova por si só a implantação. Antes de documentar recursos como efetivamente
+existentes, preserve evidência de:
+
+- status da stack CloudFormation;
+- tabela e aba Resources da stack;
+- tabelas Glue e seus schemas;
+- layout do bucket S3;
+- workgroup Athena;
+- execução bem-sucedida da Step Functions;
+- funções Lambda implantadas;
+- configuração de OIDC sem expor credenciais.

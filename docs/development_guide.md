@@ -14,6 +14,17 @@ python scripts/check_docs.py
 dbt deps --project-dir dbt && dbt parse --project-dir dbt
 ```
 
+O perfil Athena exige `ATHENA_S3_STAGING_DIR` e `ATHENA_S3_DATA_DIR`. Para `parse` ou
+`compile` sem executar consultas AWS, use valores placeholder válidos:
+
+```bash
+export AWS_REGION=us-east-2
+export ATHENA_WORKGROUP=supply-chain-dev
+export ATHENA_S3_STAGING_DIR=s3://example/athena-results/
+export ATHENA_S3_DATA_DIR=s3://example/warehouse/
+export GLUE_BRONZE_DATABASE=supply_chain_dev_bronze
+```
+
 No PowerShell, ative com `.venv\Scripts\Activate.ps1` e defina `$env:PYTHONPATH="."`.
 
 ## Convenções

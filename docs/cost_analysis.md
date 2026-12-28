@@ -2,6 +2,9 @@
 
 ## Contexto informado
 
+Os números abaixo são contexto histórico informado por uma captura externa e não são
+dados atuais nem evidência de implantação AWS.
+
 Conta no AWS Free Plan, US$ 140 em créditos e cerca de 174 dias restantes na captura de
 referência. A data da captura não é conhecida: confira os valores atuais no console.
 
@@ -39,4 +42,5 @@ Franquias e elegibilidade: [AWS Free Tier](https://aws.amazon.com/free/) e
 7. Tags de projeto e ambiente: planejado.
 
 Não há estimativa em dólares: ela depende da região e do uso medido. Registre aqui o custo
-real após a primeira execução.
+real somente após uma execução AWS medida e com a data da captura. Enquanto isso, não
+apresente valores como cotações atuais.

@@ -1,5 +1,6 @@
 # Sem credenciais persistidas.
 # O adaptador utiliza a cadeia de credenciais AWS disponível no ambiente.
+# Athena staging/data dir são obrigatórios e devem ser informados após o deploy.
 supply_chain_lakehouse:
   target: "{{ env_var('DBT_TARGET', 'dev') }}"
   outputs:
@@ -9,7 +10,7 @@ supply_chain_lakehouse:
       database: awsdatacatalog
       schema: "{{ env_var('DBT_SCHEMA', 'supply_chain_dev') }}"
       work_group: "{{ env_var('ATHENA_WORKGROUP', 'supply-chain-dev') }}"
-      s3_staging_dir: "{{ env_var('ATHENA_S3_STAGING_DIR', 's3://supply-chain-dev-503340969610-us-east-2/athena-results/') }}"
-      s3_data_dir: "{{ env_var('ATHENA_S3_DATA_DIR', 's3://supply-chain-dev-503340969610-us-east-2/warehouse/') }}"
+      s3_staging_dir: "{{ env_var('ATHENA_S3_STAGING_DIR') }}"
+      s3_data_dir: "{{ env_var('ATHENA_S3_DATA_DIR') }}"
       s3_data_naming: schema_table_unique
       threads: 2

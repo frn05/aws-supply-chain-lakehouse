@@ -60,9 +60,16 @@ Iceberg e pelo dbt-athena: **não apague nem edite manualmente**.
 ## dbt e Athena
 
 - Iceberg requer Athena engine 3; o workgroup fixa essa versão.
+- Os fatos de estoque são modelos `table`, não incrementais.
+- As tabelas são reconstruídas integralmente em cada execução porque o gerador determina um
+  snapshot completo e reproduz a carga completa.
+- `fct_inventory_daily` é particionado mensalmente por `month(snapshot_date)`.
+- `fct_inventory_movements` é particionado mensalmente por `month(movement_date)`.
+- A Bronze usa particionamento Hive por `run_id`; as tabelas são Parquet externas, não Iceberg.
 - Incrementais Iceberg aceitam `append`, `merge` ou `microbatch`, não `insert_overwrite`
   ([configurações do adaptador](https://docs.getdbt.com/reference/resource-configs/athena-configs)).
-- Os fatos de estoque usam `merge` e particionamento `month(...)`.
+- Não use `--full-refresh` como estratégia necessária para esses dois fatos: a própria
+  materialização `table` recria o resultado completo.
 - Há limite de 100 partições por escrita no Athena; o período atual tem 20 meses.
 - Timestamps são convertidos para `timestamp(6)`.
 - `s3_data_naming: schema_table_unique` dá a cada recriação um local próprio.
@@ -88,5 +95,7 @@ Iceberg e pelo dbt-athena: **não apague nem edite manualmente**.
 ## Pendências a validar na AWS
 
 - Leitura recursiva das subpastas `run_id=` pelas tabelas externas.
-- Views sobre colunas `timestamp(6)`, snapshots Iceberg e o `merge`.
+- Views sobre colunas `timestamp(6)`, snapshots Iceberg e materializações `table`.
+- Execução da Step Functions e das Lambdas.
+- Reconstrução e contagem dos fatos Gold.
 - Permissões IAM mínimas reais.
