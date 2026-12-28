@@ -2,7 +2,7 @@
 version: 2
 sources:
 - name: olist
-  schema: '{{ var(''bronze_schema'') }}'
+  schema: '{{ env_var(''GLUE_BRONZE_DATABASE'', ''supply_chain_dev_bronze'') }}'
   description: "Dataset p\xFAblico Olist"
   tables:
   - name: orders
@@ -112,7 +112,7 @@ sources:
     - name: _ingested_at
     - name: _source_file
 - name: synthetic
-  schema: '{{ var(''bronze_schema'') }}'
+  schema: '{{ env_var(''GLUE_BRONZE_DATABASE'', ''supply_chain_dev_bronze'') }}'
   description: "Dados SINT\xC9TICOS"
   tables:
   - name: suppliers

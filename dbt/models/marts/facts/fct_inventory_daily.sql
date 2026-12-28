@@ -1,13 +1,14 @@
 {{
     config(
-        materialized='incremental',
-        incremental_strategy='merge',
-        unique_key=['snapshot_date', 'warehouse_id', 'product_id'],
+        materialized='table',
         partitioned_by=['month(snapshot_date)']
     )
 }}
 
--- Grão: produto x armazém x dia (SINTÉTICO). Base de ruptura, giro e cobertura.
+-- Grão: produto x armazém x dia (SINTÉTICO).
+-- Snapshot completo do estoque para análise de ruptura, giro e cobertura.
+-- A tabela é reconstruída integralmente a cada execução.
+
 select
     snapshot_date,
     warehouse_id,
@@ -23,6 +24,3 @@ select
     is_synthetic,
     _ingested_at
 from {{ ref('stg_inventory') }}
-{% if is_incremental() %}
-where _ingested_at > (select max(_ingested_at) from {{ this }})
-{% endif %}

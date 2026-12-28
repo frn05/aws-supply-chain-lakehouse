@@ -1,15 +1,14 @@
 {{
     config(
-        materialized='incremental',
-        incremental_strategy='merge',
-        unique_key='movement_id',
-        partitioned_by=['month(movement_date)'],
-        on_schema_change='fail'
+        materialized='table',
+        partitioned_by=['month(movement_date)']
     )
 }}
 
 -- Grão: um movimento de estoque (SINTÉTICO).
--- O merge não remove linhas que sumiram da origem: use --full-refresh ao mudar o gerador.
+-- Histórico completo de movimentações da execução mais recente.
+-- A tabela é reconstruída integralmente a cada execução.
+
 select
     movement_id,
     movement_date,
@@ -22,6 +21,3 @@ select
     is_synthetic,
     _ingested_at
 from {{ ref('int_inventory_movements') }}
-{% if is_incremental() %}
-where _ingested_at > (select max(_ingested_at) from {{ this }})
-{% endif %}

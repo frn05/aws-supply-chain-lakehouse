@@ -22,7 +22,7 @@ def sources_yaml() -> str:
     sources = [
         {
             "name": source,
-            "schema": "{{ var('bronze_schema') }}",
+            "schema": "{{ env_var('GLUE_BRONZE_DATABASE', 'supply_chain_dev_bronze') }}",
             "description": (
                 "Dados SINTÉTICOS"
                 if source == "synthetic"

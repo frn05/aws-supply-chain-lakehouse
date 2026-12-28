@@ -29,3 +29,5 @@ dbt/logs/
 logs/
 .aws-sam/
 *.zip
+backups/
+dbt/.user.yml
